@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<title>Stack Game</title>
+<style>
+  body {
+    margin: 0;
+    background: #0f0f12;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    font-family: sans-serif;
+  }
+
+  .wrap {
+    position: relative;
+  }
+
+  canvas {
+    background: #1c1c22;
+    border-radius: 10px;
+    box-shadow: 0 0 30px rgba(0,0,0,0.6);
+    touch-action: none;
+  }
+
+  .ui {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 300px;
+    height: 500px;
+    pointer-events: none;
+    color: white;
+  }
+
+  .score {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+
+  .perfect {
+    position: absolute;
+    top: 45px;
+    left: 10px;
+    font-size: 14px;
+    color: #ffd43b;
+    opacity: 0;
+    transition: 0.2s;
+  }
+
+  .center {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+  }
+
+  .btn {
+    margin-top: 10px;
+    padding: 8px 14px;
+    background: #4af;
+    border: none;
+    border-radius: 6px;
+    color: white;
+    pointer-events: auto;
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <canvas id="game" width="300" height="500"></canvas>
+
+  <div class="ui">
+    <div class="score">
+      점수: <span id="score">0</span><br>
+      최고: <span id="best">0</span>
+    </div>
+
+    <div class="perfect" id="perfect">PERFECT!</div>
+
+    <div class="center" id="gameOver" style="display:none;">
+      <h2>게임 오버</h2>
+      <button class="btn" onclick="restart()">다시 시작</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const scoreEl = document.getElementById("score");
+const bestEl = document.getElementById("best");
+const gameOverEl = document.getElementById("gameOver");
+const perfectEl = document.getElementById("perfect");
+
+const width = canvas.width;
+const height = canvas.height;
+
+const blockHeight = 20;
+const BASE_WIDTH = 120;
+const PERFECT_RANGE = 8;
+
+let blocks = [];
+let score = 0;
+let bestScore = Number(localStorage.getItem("stack_best") || 0);
+let gameOver = false;
+let shake = 0;
+
+bestEl.textContent = bestScore;
+
+function randomColor() {
+  const colors = ["#ff6b6b","#4dabf7","#51cf66","#ffd43b","#845ef7","#ff922b"];
+  return colors[Math.floor(Math.random() * colors.length)];
+}
+
+let current = {
+  x: 0,
+  y: height - blockHeight,
+  w: BASE_WIDTH,
+  speed: 1,
+  dir: 1,
+  color: randomColor()
+};
+
+function playSound(type) {
+  const ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+  const osc = ctxAudio.createOscillator();
+  const gain = ctxAudio.createGain();
+
+  osc.connect(gain);
+  gain.connect(ctxAudio.destination);
+
+  if (type === "hit") osc.frequency.value = 220;
+  if (type === "fail") osc.frequency.value = 80;
+  if (type === "best") osc.frequency.value = 600;
+
+  gain.gain.value = 0.12;
+
+  osc.start();
+  osc.stop(ctxAudio.currentTime + 0.1);
+}
+
+function addShake(p = 10) {
+  shake = p;
+}
+
+function drawBlock(b) {
+  ctx.fillStyle = b.color;
+  ctx.fillRect(b.x, b.y, b.w, blockHeight);
+}
+
+function update() {
+  ctx.clearRect(0, 0, width, height);
+
+  let sx = 0, sy = 0;
+  if (shake > 0) {
+    sx = (Math.random() - 0.5) * shake;
+    sy = (Math.random() - 0.5) * shake;
+    shake *= 0.85;
+  }
+
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  blocks.forEach(drawBlock);
+
+  if (!gameOver) {
+    current.x += current.speed * current.dir;
+
+    if (current.x + current.w > width || current.x < 0) {
+      current.dir *= -1;
+    }
+
+    drawBlock(current);
+  }
+
+  ctx.restore();
+  requestAnimationFrame(update);
+}
+
+function placeBlock() {
+  if (gameOver) return;
+
+  addShake(6);
+
+  if (blocks.length === 0) {
+    blocks.push({ ...current });
+
+    score += 1;
+    updateScore();
+
+    nextBlock(current.x, current.w);
+    return;
+  }
+
+  const last = blocks[blocks.length - 1];
+
+  let overlapStart = Math.max(last.x, current.x);
+  let overlapEnd = Math.min(last.x + last.w, current.x + current.w);
+  let newWidth = overlapEnd - overlapStart;
+
+  if (newWidth <= 0) {
+    gameOver = true;
+    addShake(20);
+    playSound("fail");
+    gameOverEl.style.display = "block";
+    return;
+  }
+
+  let centerCurrent = current.x + current.w / 2;
+  let centerLast = last.x + last.w / 2;
+  let offset = Math.abs(centerCurrent - centerLast);
+
+  let isPerfect = offset <= PERFECT_RANGE;
+
+  if (isPerfect) {
+    score += 3;
+    addShake(12);
+    playSound("best");
+
+    perfectEl.style.opacity = 1;
+    setTimeout(() => perfectEl.style.opacity = 0, 400);
+  } else {
+    score += 1;
+    playSound("hit");
+  }
+
+  blocks.push({
+    x: overlapStart,
+    y: current.y,
+    w: newWidth,
+    color: current.color
+  });
+
+  nextBlock(overlapStart, newWidth);
+  updateScore();
+}
+
+function nextBlock(x, w) {
+  current = {
+    x: 0,
+    y: current.y - blockHeight,
+    w: w,
+    speed: current.speed + 0.1,
+    dir: current.dir,
+    color: randomColor()
+  };
+}
+
+function updateScore() {
+  scoreEl.textContent = score;
+
+  if (score > bestScore) {
+    bestScore = score;
+    localStorage.setItem("stack_best", bestScore);
+    bestEl.textContent = bestScore;
+  }
+}
+
+function restart() {
+  blocks = [];
+  score = 0;
+  gameOver = false;
+
+  current = {
+    x: 0,
+    y: height - blockHeight,
+    w: BASE_WIDTH,
+    speed: 1,
+    dir: 1,
+    color: randomColor()
+  };
+
+  scoreEl.textContent = score;
+  gameOverEl.style.display = "none";
+}
+
+window.addEventListener("keydown", e => {
+  if (e.code === "Space") placeBlock();
+});
+
+canvas.addEventListener("touchstart", e => {
+  e.preventDefault();
+  placeBlock();
+});
+
+canvas.addEventListener("mousedown", placeBlock);
+
+update();
+</script>
+
+</body>
+</html>
